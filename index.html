@@ -23,6 +23,12 @@ img{display:block;width:100%;max-height:300px;object-fit:cover;border-radius:18p
 .row{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:7px 0}.row span:first-child{color:var(--mute)}.row span+span{text-align:right}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 nav button{flex:1;padding:16px;border:0;background:none;color:var(--green);font:600 15px system-ui}
+.scan{position:relative;overflow:hidden;border-radius:18px;margin-top:14px}.scan img{margin:0}
+.scan i{position:absolute;left:0;right:0;top:0;height:4px;background:#7dffb2;box-shadow:0 0 18px 6px #3ddc84aa;animation:sweep 1.6s ease-in-out infinite alternate}
+@keyframes sweep{to{top:calc(100% - 4px)}}
+@media (prefers-reduced-motion:reduce){.scan i{animation-duration:4s}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-top:12px}.card h3{margin:0 0 6px;font-size:16px}.card ul{margin:0;padding-left:20px}.card .row:last-child{border:0}
+.yes h3{color:var(--green)}.no h3{color:#d0473a}summary{font-weight:600}
 </style>
 </head>
 <body>
@@ -30,6 +36,7 @@ nav button{flex:1;padding:16px;border:0;background:none;color:var(--green);font:
 <section id="id">
 <h1>Wildlabel</h1>
 <input type="file" id="file" accept="image/*"><label class="btn big" for="file">Take or choose a photo</label>
+<div id="scanbox" class="scan" hidden><img id="preview" alt="Your photo"><i></i></div>
 <input id="name" placeholder="Or type a name" aria-label="Name of a living thing">
 <button class="btn" id="look">Look up this name</button>
 <p id="status" role="status"></p>
@@ -38,6 +45,7 @@ nav button{flex:1;padding:16px;border:0;background:none;color:var(--green);font:
 <section id="lib" hidden><h1>Library</h1><input id="q" type="search" placeholder="Search your finds" aria-label="Search your finds"><div class="grid" id="grid"></div></section>
 <section id="set" hidden>
 <h1>Settings</h1>
+<p><small>Saved on this phone as you type.</small></p>
 <label>OpenRouter key (identifies everything)<input id="ork" type="password"></label>
 <label>AI model<select id="model"><option value="openrouter/free">Automatic free model</option></select></label>
 <label>Pl@ntNet key (double-checks plants)<input id="key" type="password"></label>
@@ -64,7 +72,7 @@ const tx=async(mode,fn)=>{const db=await idb;return new Promise((res,rej)=>{cons
 
 function tab(t){for(const s of ["id","lib","set"])$(s).hidden=s!==t;scrollTo(0,0)}
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>tab(b.dataset.t));
-for(const [i,k] of [["ork","orkey"],["key","key"]]){$(i).value=get(k);$(i).onchange=()=>set(k,$(i).value.trim())}
+for(const [i,k] of [["ork","orkey"],["key","key"]]){$(i).value=get(k);$(i).oninput=()=>set(k,$(i).value.trim())}
 $("model").onchange=()=>set("model",$("model").value);
 fetch("https://openrouter.ai/api/v1/models").then(r=>r.json()).then(j=>{
   const rank=id=>/gemma-4-31b/.test(id)?0:/gemma/.test(id)?1:2;
@@ -74,8 +82,8 @@ fetch("https://openrouter.ai/api/v1/models").then(r=>r.json()).then(j=>{
 }).catch(()=>{});
 
 const PROMPT=`Identify the living thing (animal, insect, fungus, plant, etc). Reply with only JSON:
-{"found":true,"name":"","latin":"scientific name","group":"plant|animal|insect|fungus|other","variety":"likely breed, cultivar or subspecies, or empty","confidence":"high|medium|low","safety":"edible|cook|poisonous|inedible|unsure","safetyText":"edibility, toxins, bites, risk to pets","lookalikes":"","facts":[["label","value"]],"about":"how it lives or how to grow it","tip":"what photo would improve certainty"}
-Be cautious: "unsure" if in any doubt. facts: life expectancy, weight, size, diet, habitat for animals; light, soil, water, hardiness, height for plants. Never identify a person. found=false if nothing living.`;
+{"found":true,"name":"","latin":"scientific name","group":"plant|animal|insect|fungus|other","variety":"likely breed, cultivar or subspecies, or empty","wiki":"title of the most specific English Wikipedia article","confidence":"high|medium|low","safety":"edible|cook|poisonous|inedible|unsure","safetyText":"max 2 sentences on edibility to humans","danger":["bites, stings, toxins"],"facts":[["label","value"]],"eats":["what it can eat, or for plants what feeds it"],"avoid":["what it must never eat, or for plants what harms it"],"seen":["only what is visible in THIS photo: body condition such as underweight or overweight, injuries, skin, coat, leaf damage, disease, pests, life stage"],"life":["how it lives and behaves"],"care":["care or growing conditions"],"lookalikes":["similar species and how to tell apart"],"tip":"what photo would improve certainty"}
+Lists hold short points, never paragraphs. Leave a list empty if not applicable; never guess in "seen". Be cautious about safety: "unsure" if in any doubt. facts: life expectancy, weight, size, habitat for animals; light, soil, water, hardiness, height for plants. Never identify a person or comment on a person's body. found=false if nothing living.`;
 
 async function ask(content){
   const key=$("ork").value.trim();
@@ -107,10 +115,12 @@ $("file").onchange=e=>{
 $("look").onclick=()=>{const n=$("name").value.trim();n?run(null,"",n):say("Type a name first.")};
 
 async function run(big,pic,name){
-  if(busy)return;busy=true;say("Identifying…");$("result").replaceChildren();
+  if(busy)return;busy=true;say("Scanning…");$("result").replaceChildren();
+  if(big){$("preview").src=big;$("scanbox").hidden=false;$("scanbox").scrollIntoView({block:"center"})}
   try{
     const d=await ask(big?[{type:"text",text:PROMPT},{type:"image_url",image_url:{url:big}}]:PROMPT+"\nNo photo. The living thing is: "+name);
     if(!d.found)return say("No living thing found. Try a closer photo.");
+    if(!big)d.seen=[];
     let agree=false;
     if(big&&d.group==="plant"){
       say("Double-checking the plant…");
@@ -120,29 +130,41 @@ async function run(big,pic,name){
     }
     if(d.safety==="edible"||d.safety==="cook"){if(d.group==="fungus"||d.confidence!=="high"||(big&&d.group==="plant"&&!agree))d.safety="unsure"}
     const rec={id:Date.now(),name:d.name,pic,d};
-    show(rec,$("result"));say("Saved to your library.");
+    $("scanbox").hidden=true;show({...rec,pic:big||pic},$("result"));say("Saved to your library.");
     finds.unshift(rec);render();
     await tx("readwrite",s=>s.put(rec)).catch(()=>say("Couldn’t save this find."));
   }catch(e){
     say(e.message);
     if(name)show({name,pic,d:{}},$("result"));
-  }finally{busy=false}
+  }finally{busy=false;$("scanbox").hidden=true}
 }
 
 function show(f,box){
-  const d=f.d||{},out=[el("h2",f.name)];
+  const d=f.d||{},out=[],plant=d.group==="plant";
   const add=(x,t,c)=>{if(x)out.push(el(t||"p",String(x),c))};
+  const list=v=>(Array.isArray(v)?v:v?[v]:[]).map(String).filter(Boolean);
+  const card=(title,items,cls,note)=>{const v=list(items);if(!v.length)return;const c=el("div","","card "+(cls||"")),u=el("ul");v.forEach(x=>u.append(el("li",x)));c.append(el("h3",title),u);if(note)c.append(el("small",note));out.push(c)};
+  add(f.name,"h2");
   if(f.pic){const i=el("img");i.src=f.pic;i.alt="";out.push(i)}
   add(d.latin,"em");add([d.variety,d.confidence&&"Confidence: "+d.confidence].filter(Boolean).join(". "));
   const title={edible:"Edible, if the ID is right",cook:"Edible only after cooking, if the ID is right",poisonous:"Poisonous",inedible:"Not for eating"}[d.safety]||"Safety unsure: do not eat";
   out.push(el("p",title+". "+(d.safetyText||""),"safe "+d.safety));
   add(d.check);
-  (Array.isArray(d.facts)?d.facts:[]).forEach(x=>{const r=el("div","","row");r.append(el("span",String(x[0])),el("span",String(x[1])));out.push(r)});
-  add(d.about);add(d.lookalikes&&"Look-alikes: "+d.lookalikes);add(d.tip&&"For a better match: "+d.tip);add(d.model&&"Answered by "+d.model,"small");
-  const wiki=el("p");out.push(wiki);
-  fetch("https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&format=json&origin=*&gsrsearch="+encodeURIComponent(d.latin||f.name)).then(r=>r.json()).then(j=>{
+  if(Array.isArray(d.facts)&&d.facts.length){const c=el("div","","card");c.append(el("h3","Key facts"));d.facts.forEach(x=>{const r=el("div","","row");r.append(el("span",String(x[0])),el("span",String(x[1])));c.append(r)});out.push(c)}
+  const l=String(d.latin).toLowerCase();
+  const known=l.includes("familiaris")?["Chocolate","Grapes and raisins","Onions and garlic","Xylitol (sweetener)","Alcohol and caffeine","Cooked bones","Macadamia nuts"]:l.includes("felis catus")?["Onions and garlic","Chocolate","Alcohol and caffeine","Grapes and raisins","Lilies (any part)"]:[];
+  const avoid=[...known,...list(d.avoid).filter(a=>!known.some(k=>a.toLowerCase().includes(k.split(" ")[0].toLowerCase())))];
+  card(plant?"What feeds it":"Can eat",d.eats,"yes");
+  card(plant?"What harms it":"Should NOT eat",avoid,"no");
+  card("Noticed in this photo",d.seen,"","A guess from one photo, not a diagnosis."+(d.group==="animal"?" A vet can check weight and health.":""));
+  card("How it lives",d.life);card(plant?"Growing conditions":"Care",d.care);card("About",d.about);
+  card("Danger",d.danger,"no");card("Look-alikes",d.lookalikes);
+  add(d.tip&&"For a better match: "+d.tip);
+  const wiki=el("details","","card");wiki.append(el("summary","From Wikipedia"));out.push(wiki);
+  fetch("https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&format=json&origin=*&gsrsearch="+encodeURIComponent(d.wiki||d.latin||f.name)).then(r=>r.json()).then(j=>{
     const p=Object.values(j.query.pages)[0],a=el("a","Read on Wikipedia");a.href="https://en.wikipedia.org/?curid="+p.pageid;
-    wiki.append(el("strong","From Wikipedia: "),p.extract+" ",a)}).catch(()=>{});
+    wiki.append(el("p",p.extract),a)}).catch(()=>wiki.remove());
+  add(d.model&&"Answered by "+d.model,"small");
   box.replaceChildren(...out);
 }
 function render(){
